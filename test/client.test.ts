@@ -15,7 +15,6 @@ function client(
   ),
 ) {
   const c = new TotonoAnalytics({
-    endpoint: "https://analytics.example.com/events",
     key: "tta_test",
     fetch: request,
   });
@@ -148,7 +147,7 @@ it("restores legacy persisted events unchanged beside new events", async () => {
   const storage = { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => values.set(k, v),
     removeItem: (k: string) => values.delete(k) } as unknown as Storage;
   const request = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response("{}", { status: 202 }));
-  const c = new TotonoAnalytics({ endpoint: "https://example.com/events", key: "key", namespace: "upgrade", storage, fetch: request });
+  const c = new TotonoAnalytics({ key: "key", namespace: "upgrade", storage, fetch: request });
   clients.push(c);
   c.track("new"); await c.flush();
   const events = JSON.parse(request.mock.calls[0][1]!.body as string).events;

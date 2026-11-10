@@ -2,8 +2,9 @@ import { contextOverrides, deviceContext, type AnalyticsContext, type DeviceCont
 import { SDK_VERSION } from "./version.js";
 export type { AnalyticsContext } from "./context.js";
 export type Properties = Record<string, string | number | boolean | null>;
+const ingestionEndpoint = "https://totono.work/api/public/analytics/v1/events";
+
 export type AnalyticsOptions = {
-  endpoint: string;
   key: string;
   appVersion?: string;
   context?: AnalyticsContext;
@@ -45,15 +46,6 @@ export class TotonoAnalytics {
     this.context = contextOverrides(options.context || {});
     if ((options.appVersion?.length || 0) > 80)
       throw Error("invalid_app_version");
-    const url = new URL(options.endpoint);
-    if (
-      url.protocol !== "https:" &&
-      !(
-        url.protocol === "http:" &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)
-      )
-    )
-      throw Error("invalid_endpoint");
     this.request = options.fetch || globalThis.fetch.bind(globalThis);
     this.prefix = `totono.analytics.${options.namespace || options.key}`;
     try {
@@ -196,7 +188,7 @@ export class TotonoAnalytics {
     }
     if (!events.length) return;
     try {
-      const response = await this.request(this.options.endpoint, {
+      const response = await this.request(ingestionEndpoint, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -204,6 +196,7 @@ export class TotonoAnalytics {
         },
         body: JSON.stringify({ events }),
         credentials: "omit",
+        redirect: "error",
         signal: AbortSignal.timeout(15000),
       });
       if (response.ok || [400, 413, 415].includes(response.status)) {
