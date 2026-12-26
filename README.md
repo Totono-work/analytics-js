@@ -71,6 +71,28 @@ analytics.setAccount(null); // The user left the account.
 
 The account applies to future events and is not persisted. `reset()` clears the account and the source. `setOptOut(true)` clears the account. `TrafficSource` is exported as a TypeScript type.
 
+## Page speed and time in use (0.4.0)
+
+Call `measurePage` on every page view to measure that page. Nothing is measured until you do.
+
+```ts
+analytics.track("page.viewed", { page: "/boards" });
+analytics.measurePage("/boards");
+```
+
+When the page is left or hidden, the SDK sends one `page.measured` event with what the browser could measure:
+
+| Field | Meaning |
+| --- | --- |
+| `loadMs` | Until the largest content showed. Only for the page the document was opened on, and only when it opened in front |
+| `reactMs` | The slowest response to a click, tap or key press, from 40 ms |
+| `layoutShift` | How much the page moved by itself (cumulative layout shift) |
+| `activeSeconds` | How long the page was open and visible. What people do on it is not recorded |
+
+A page that is hidden and shown again sends what was measured since in another event. These events do not count
+as activity in Totono. Each project chooses under Settings → Data collected whether they are stored.
+Time in use is off until someone turns it on. Safari and Firefox leave out what they do not support.
+
 ## Development
 
 ```sh

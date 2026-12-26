@@ -1,4 +1,5 @@
 import { contextOverrides, deviceContext, type AnalyticsContext, type DeviceContext } from "./context.js";
+import { PageMeter, type PageMeasurements } from "./measure.js";
 import { explicitSource, pageSource, type TrafficSource } from "./source.js";
 import { SDK_VERSION } from "./version.js";
 export type { AnalyticsContext } from "./context.js";
@@ -18,7 +19,7 @@ export type AnalyticsOptions = {
   storage?: Storage;
   fetch?: typeof fetch;
 };
-type Event = DeviceContext & TrafficSource & {
+type Event = DeviceContext & TrafficSource & PageMeasurements & {
   sdkVersion?: string;
   id: string;
   timestamp: string;
@@ -48,6 +49,7 @@ export class TotonoAnalytics {
   private sending?: Promise<void>;
   private retryAt = 0;
   private failures = 0;
+  private meter?: PageMeter;
   private readonly request: typeof fetch;
   constructor(private readonly options: AnalyticsOptions) {
     this.context = contextOverrides(options.context || {});
@@ -117,10 +119,14 @@ export class TotonoAnalytics {
       )
     )
       throw Error("invalid_event");
+    this.enqueue(name.trim(), properties);
+  }
+  private enqueue(name: string, properties: Properties, measurements: PageMeasurements = {}): void {
+    if (this.optedOut) return;
     const event: Event = {
       id: crypto.randomUUID(),
       timestamp: new Date().toISOString(),
-      name: name.trim(),
+      name,
       installationId: this.installationId,
       sessionId: this.sessionId,
       customerId: this.customerId,
@@ -131,6 +137,7 @@ export class TotonoAnalytics {
       ...deviceContext(),
       ...this.context,
       ...this.source,
+      ...measurements,
       sdkVersion: SDK_VERSION,
       properties: { ...properties },
     };
@@ -138,6 +145,19 @@ export class TotonoAnalytics {
     if (this.queue.length > 1000) this.queue.shift();
     this.persist();
     if (this.queue.length >= 100) void this.flush();
+  }
+  /**
+   * Measure how fast this page opens and reacts, and how long it stays in front.
+   * Call it on every page view, with the same name as in your events. Nothing is measured before the first call.
+   */
+  measurePage(page: string): void {
+    if (!page || page.length > 1024) throw Error("invalid_page");
+    if (this.optedOut || typeof document === "undefined" || typeof performance === "undefined") return;
+    this.meter ??= new PageMeter(
+      (name, values) => this.enqueue("page.measured", { page: name }, values),
+      () => void this.flush(),
+    );
+    this.meter.start(page);
   }
   /** Replace app overrides for future events. Pass {} to restore device defaults. */
   setContext(context: AnalyticsContext): void {
@@ -155,6 +175,8 @@ export class TotonoAnalytics {
     if (!this.optedOut) this.accountId = accountId ?? undefined;
   }
   reset(): void {
+    // What was measured so far belongs to the previous identity.
+    this.meter?.finish();
     this.customerId = undefined;
     this.accountId = undefined;
     // The next identity did not arrive through this visit's link.
@@ -172,6 +194,10 @@ export class TotonoAnalytics {
   }
   setOptOut(value: boolean): void {
     this.optedOut = value;
+    if (value) {
+      this.meter?.dispose();
+      this.meter = undefined;
+    }
     this.customerId = undefined;
     this.accountId = undefined;
     try {
@@ -264,6 +290,8 @@ export class TotonoAnalytics {
     return this.optedOut ? null : this.installationId;
   }
   dispose(): void {
+    this.meter?.dispose();
+    this.meter = undefined;
     clearInterval(this.timer);
   }
 }
