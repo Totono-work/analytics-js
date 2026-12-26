@@ -1,6 +1,8 @@
 import { contextOverrides, deviceContext, type AnalyticsContext, type DeviceContext } from "./context.js";
+import { explicitSource, pageSource, type TrafficSource } from "./source.js";
 import { SDK_VERSION } from "./version.js";
 export type { AnalyticsContext } from "./context.js";
+export type { TrafficSource } from "./source.js";
 export type Properties = Record<string, string | number | boolean | null>;
 const ingestionEndpoint = "https://totono.work/api/public/analytics/v1/events";
 
@@ -8,13 +10,15 @@ export type AnalyticsOptions = {
   key: string;
   appVersion?: string;
   context?: AnalyticsContext;
+  /** Overrides the traffic source read from the page. Pass false to collect none. */
+  source?: TrafficSource | false;
   environment?: "production" | "test";
   namespace?: string;
   flushIntervalMs?: number;
   storage?: Storage;
   fetch?: typeof fetch;
 };
-type Event = DeviceContext & {
+type Event = DeviceContext & TrafficSource & {
   sdkVersion?: string;
   id: string;
   timestamp: string;
@@ -22,6 +26,7 @@ type Event = DeviceContext & {
   installationId: string;
   sessionId: string;
   customerId?: string;
+  accountId?: string;
   environment: "production" | "test";
   platform: "web";
   appVersion: string;
@@ -31,7 +36,9 @@ type Event = DeviceContext & {
 export class TotonoAnalytics {
   private queue: Event[] = [];
   private context: AnalyticsContext;
+  private source: TrafficSource;
   private customerId?: string;
+  private accountId?: string;
   private installationId = "";
   private sessionId = "";
   private optedOut = false;
@@ -44,6 +51,12 @@ export class TotonoAnalytics {
   private readonly request: typeof fetch;
   constructor(private readonly options: AnalyticsOptions) {
     this.context = contextOverrides(options.context || {});
+    this.source =
+      options.source === false
+        ? {}
+        : options.source
+          ? explicitSource(options.source)
+          : pageSource();
     if ((options.appVersion?.length || 0) > 80)
       throw Error("invalid_app_version");
     this.request = options.fetch || globalThis.fetch.bind(globalThis);
@@ -111,11 +124,13 @@ export class TotonoAnalytics {
       installationId: this.installationId,
       sessionId: this.sessionId,
       customerId: this.customerId,
+      accountId: this.accountId,
       environment: this.options.environment || "production",
       platform: "web",
       appVersion: this.options.appVersion || "",
       ...deviceContext(),
       ...this.context,
+      ...this.source,
       sdkVersion: SDK_VERSION,
       properties: { ...properties },
     };
@@ -133,9 +148,20 @@ export class TotonoAnalytics {
       throw Error("invalid_identifier");
     if (!this.optedOut) this.customerId = customerId;
   }
+  /** Set the opaque ID of the customer account for future events. Pass null to clear it. */
+  setAccount(accountId: string | null): void {
+    if (accountId !== null && (!accountId || accountId.length > 200))
+      throw Error("invalid_identifier");
+    if (!this.optedOut) this.accountId = accountId ?? undefined;
+  }
   reset(): void {
     this.customerId = undefined;
-    if (this.optedOut) return;
+    this.accountId = undefined;
+    // The next identity did not arrive through this visit's link.
+    this.source = {};
+    if (!this.optedOut) this.rotate();
+  }
+  private rotate(): void {
     this.installationId = crypto.randomUUID();
     this.sessionId = crypto.randomUUID();
     try {
@@ -147,6 +173,7 @@ export class TotonoAnalytics {
   setOptOut(value: boolean): void {
     this.optedOut = value;
     this.customerId = undefined;
+    this.accountId = undefined;
     try {
       this.storage?.setItem(this.prefix + ".optout", String(value));
     } catch {
@@ -162,7 +189,7 @@ export class TotonoAnalytics {
       } catch {
         /* Best-effort device storage cleanup. */
       }
-    } else if (!this.installationId) this.reset();
+    } else if (!this.installationId) this.rotate();
   }
   flush(): Promise<void> {
     if (this.sending) return this.sending;

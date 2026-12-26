@@ -49,6 +49,28 @@ analytics.setContext({}); // Restore browser/system defaults.
 
 Country is added by the collector using its trusted load balancer's upload-time IP country estimate, if enabled. The SDK neither collects IPs nor substitutes locale region for country. Country can remain unknown and can reflect VPNs/proxies.
 
+## Traffic source and account (0.4.0)
+
+Requires a collector that accepts these fields. An older collector rejects them and the events are lost.
+
+When the client is created it reads the host of the linking site and the `utm_source`, `utm_medium` and `utm_campaign` tags of the current page. Later events from the same client carry these values. Full addresses, paths and other parameters are never sent, and tags containing `@` are dropped. Links within your own site are ignored. A visit without a referrer is recorded as direct.
+
+Create the client on the landing page, before your router changes the address. Override or disable the source with an option:
+
+```js
+new TotonoAnalytics({ key: 'YOUR_INGESTION_KEY', source: false }); // Collect no source.
+new TotonoAnalytics({ key: 'YOUR_INGESTION_KEY', source: { utmSource: 'partner' } });
+```
+
+Tell Totono which customer account the user belongs to with an opaque ID, never a name or email:
+
+```js
+analytics.setAccount('opaque-account-id');
+analytics.setAccount(null); // The user left the account.
+```
+
+The account applies to future events and is not persisted. `reset()` clears the account and the source. `setOptOut(true)` clears the account. `TrafficSource` is exported as a TypeScript type.
+
 ## Development
 
 ```sh

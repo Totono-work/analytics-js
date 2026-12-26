@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { TotonoAnalytics } from "../src/index";
+import { SDK_VERSION } from "../src/version";
 const clients: TotonoAnalytics[] = [];
 afterEach(() => {
   clients.forEach((c) => c.dispose());
@@ -106,7 +107,7 @@ it("snapshots device context and applies updateable app overrides only to future
   c.track("reset");
   await c.flush();
   const events = JSON.parse(request.mock.calls[0][1]!.body as string).events;
-  expect(events[0]).toMatchObject({ deviceType: "phone", osName: "iOS", osVersion: "18.1", sdkVersion: "0.2.0",
+  expect(events[0]).toMatchObject({ deviceType: "phone", osName: "iOS", osVersion: "18.1", sdkVersion: SDK_VERSION,
     screenWidth: 393, screenHeight: 852, screenScale: 3, colorScheme: "dark", language: "cs-CZ" });
   expect(events[0].deviceModel).toBeUndefined();
   expect(events[1]).toMatchObject({ language: "en-US", colorScheme: "light", screenWidth: 393 });
@@ -122,7 +123,7 @@ it("keeps tracking when device APIs are absent or throw", async () => {
   c.track("headless");
   await c.flush();
   const e = JSON.parse(request.mock.calls[0][1]!.body as string).events[0];
-  expect(e.sdkVersion).toBe("0.2.0");
+  expect(e.sdkVersion).toBe(SDK_VERSION);
   expect(e.screenWidth).toBeUndefined();
   expect(e.screenHeight).toBeUndefined();
   expect(e.screenScale).toBeUndefined();
@@ -152,5 +153,79 @@ it("restores legacy persisted events unchanged beside new events", async () => {
   c.track("new"); await c.flush();
   const events = JSON.parse(request.mock.calls[0][1]!.body as string).events;
   expect(events[0]).toEqual(legacy);
-  expect(events[1].sdkVersion).toBe("0.2.0");
+  expect(events[1].sdkVersion).toBe(SDK_VERSION);
+});
+
+describe("traffic source and account", () => {
+  function page(referrer: string, address = "https://app.example.com/start") {
+    vi.stubGlobal("document", { referrer });
+    vi.stubGlobal("location", new URL(address));
+  }
+  async function sent(options: Partial<ConstructorParameters<typeof TotonoAnalytics>[0]> = {}) {
+    const request = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response("{}", { status: 202 }));
+    const c = new TotonoAnalytics({ key: "source", fetch: request, ...options });
+    clients.push(c);
+    c.track("landed");
+    await c.flush();
+    return JSON.parse(request.mock.calls[0][1]!.body as string).events[0];
+  }
+  it("records the linking host and campaign tags without the full address", async () => {
+    page("https://www.google.com/search?q=private", "https://app.example.com/start?utm_source=News+letter&utm_medium=email&utm_campaign=autumn&token=secret");
+    const e = await sent();
+    expect(e).toMatchObject({ referrerHost: "www.google.com", utmSource: "News letter", utmMedium: "email", utmCampaign: "autumn" });
+    expect(JSON.stringify(e)).not.toMatch(/private|secret|start/);
+  });
+  it.each([
+    ["", ""],
+    ["https://app.example.com/other", undefined],
+    ["https://www.example.com/", undefined],
+    ["https://notexample.com/", "notexample.com"],
+    ["android-app://com.google.android.gm/", "com.google.android.gm"],
+    ["not an address", undefined],
+  ])("separates direct, internal, and external arrivals (%s)", async (referrer, expected) => {
+    page(referrer);
+    expect((await sent()).referrerHost).toBe(expected);
+  });
+  it("drops tags holding email addresses, control characters, or oversized text", async () => {
+    page("", `https://app.example.com/?utm_source=eva%40example.com&utm_medium=a%00b&utm_campaign=${"x".repeat(201)}`);
+    const e = await sent();
+    expect([e.utmSource, e.utmMedium, e.utmCampaign]).toEqual([undefined, undefined, undefined]);
+  });
+  it("lets the app replace or disable the source", async () => {
+    page("https://google.com/");
+    expect((await sent({ source: false })).referrerHost).toBeUndefined();
+    const e = await sent({ source: { utmSource: "partner" } });
+    expect(e.utmSource).toBe("partner");
+    expect(e.referrerHost).toBeUndefined();
+    expect(() => new TotonoAnalytics({ key: "source", source: { referrerHost: "https://google.com/" } })).toThrow("invalid_source");
+  });
+  it("applies the account to future events and clears both on reset", async () => {
+    page("https://google.com/");
+    const { c, request } = client();
+    c.track("before");
+    c.setAccount("account-1");
+    c.track("account");
+    c.setAccount(null);
+    c.track("cleared");
+    c.setAccount("account-1");
+    c.reset();
+    c.track("reset");
+    await c.flush();
+    const events = JSON.parse(request.mock.calls[0][1]!.body as string).events;
+    expect(events.map((e: { accountId?: string }) => e.accountId)).toEqual([undefined, "account-1", undefined, undefined]);
+    expect(events.map((e: { referrerHost?: string }) => e.referrerHost)).toEqual(["google.com", "google.com", "google.com", undefined]);
+    expect(() => c.setAccount("")).toThrow("invalid_identifier");
+  });
+  it("keeps the source but not the account when tracking starts after consent", async () => {
+    page("https://google.com/");
+    const { c, request } = client();
+    c.setAccount("account-1");
+    c.setOptOut(true);
+    c.setOptOut(false);
+    c.track("consented");
+    await c.flush();
+    const e = JSON.parse(request.mock.calls[0][1]!.body as string).events[0];
+    expect(e.referrerHost).toBe("google.com");
+    expect(e.accountId).toBeUndefined();
+  });
 });
