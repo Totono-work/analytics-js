@@ -59,6 +59,14 @@ export class PageMeter {
     this.since = visible() ? performance.now() : undefined;
   }
 
+  /** Ends the current page. The next `start` begins a new one. */
+  stop(): void {
+    this.finish();
+    this.page = undefined;
+    this.since = undefined;
+    this.activeMs = 0;
+  }
+
   /** Reports what was measured since the last report. Loading belongs to the first one. */
   finish(): void {
     if (this.page === undefined) return;

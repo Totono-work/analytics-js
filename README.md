@@ -80,6 +80,9 @@ analytics.track("page.viewed", { page: "/boards" });
 analytics.measurePage("/boards");
 ```
 
+Call `measurePage(null)` when the visitor moves to a page you do not measure. Otherwise the time there
+counts towards the last page.
+
 When the page is left or hidden, the SDK sends one `page.measured` event with what the browser could measure:
 
 | Field | Meaning |

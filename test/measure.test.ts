@@ -83,6 +83,19 @@ it("keeps speed measured after coming back to a page", async () => {
   expect(sent).toMatchObject([{ reactMs: 90, layoutShift: 0, activeSeconds: 2 }, { reactMs: 176, layoutShift: 0.04, activeSeconds: 2 }]);
 });
 
+it("stops at a page that is not measured", async () => {
+  const { client, sent } = start();
+  client.measurePage(null);
+  client.measurePage("/boards");
+  now += 3000; client.measurePage(null);
+  now += 60_000; show("hidden"); show("visible");
+  now += 60_000; client.measurePage("/boards");
+  now += 2000; client.measurePage(null);
+  await client.flush();
+  await client.flush();
+  expect(sent.map(event => event.activeSeconds)).toEqual([3, 2]);
+});
+
 it("leaves out loading of a page opened in the background", async () => {
   state = "hidden";
   const { client, sent } = start();

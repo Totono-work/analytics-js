@@ -149,8 +149,10 @@ export class TotonoAnalytics {
   /**
    * Measure how fast this page opens and reacts, and how long it stays in front.
    * Call it on every page view, with the same name as in your events. Nothing is measured before the first call.
+   * Pass null when the visitor moves to a page you do not measure.
    */
-  measurePage(page: string): void {
+  measurePage(page: string | null): void {
+    if (page === null) return this.meter?.stop();
     if (!page || page.length > 1024) throw Error("invalid_page");
     if (this.optedOut || typeof document === "undefined" || typeof performance === "undefined") return;
     this.meter ??= new PageMeter(
